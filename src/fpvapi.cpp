@@ -190,6 +190,12 @@ bool load() {
         fpvlog::write("fpv_global_init: %s (%s)", fpv.fpv_result_string(r), fpv.fpv_last_error());
         return false;
     }
+    // The HD OSD font (libfpv 1.10.0, INTEGRATION.md "The HD OSD"): libfpv
+    // draws an HD VTX's 53 x 20 canvas in it only once the host has asked for
+    // it; render.cpp uploads it like the other fonts when a draw uses id 3.
+    fpv_texture hd_font{};
+    if (fpv.fpv_texture_get(FPV_TEXTURE_OSD_FONT_HD, &hd_font) != FPV_OK)
+        fpvlog::write("no HD OSD font (libfpv older than 1.10.0?): HD canvases use the analog font");
     // A car's paint under the drone's frame (world::raycast gives vehicle
     // hits this material): grippier than libfpv's default smooth floor, so a
     // perched drone doesn't slide about while the car speeds up.

@@ -31,7 +31,10 @@ struct Texture {
     IDirect3DTexture9 *tex = nullptr;
     uint32_t revision = 0;
 };
-Texture g_textures[3];  // indexed by FPV_TEXTURE_* (1 overlay font, 2 OSD font)
+// indexed by FPV_TEXTURE_* (1 overlay font, 2 analog OSD font, 3 HD OSD font),
+// all sampled linearly with clamp (setup_state): the HD font needs it, and the
+// analog fonts' quads draw texel for texel under either filter
+Texture g_textures[4];
 std::vector<Vertex> g_vertices;
 LARGE_INTEGER g_last;
 std::atomic<float> g_aspect{16.0f / 9.0f};
@@ -62,7 +65,7 @@ IDirect3DTexture9 *g_static = nullptr;
 uint32_t g_noise_seed = 0x2545f491u;
 
 IDirect3DTexture9 *texture(IDirect3DDevice9 *dev, uint64_t id) {
-    if (id >= 3) return nullptr;
+    if (id >= sizeof(g_textures) / sizeof(g_textures[0])) return nullptr;
     fpv_texture t{};
     if (fpv.fpv_texture_get(id, &t) != FPV_OK || !t.rgba) return nullptr;
     Texture &slot = g_textures[id];
