@@ -34,5 +34,8 @@ void tick();  // every frame, the stand-in on or off
 
 // Where CJ really is (his spot while he stands in), for the GPS home.
 void home(float out[3]);
+// The way CJ's body faces there (radians, as CPed's heading): his facing when
+// he left for the drone while he stands in, else his own now.
+float home_heading();
 
 }  // namespace standin

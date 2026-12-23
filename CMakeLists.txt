@@ -23,7 +23,13 @@ if("$ENV{LIBFPV_KAMIKAZE_DEV}" STREQUAL "1" OR "$ENV{LIBFPV_KAMIKAZE_DEV}" STREQ
 endif()
 option(GTASA_FPV_KAMIKAZE "Build for a kamikaze libfpv.dll (dev only)" ${_kamikaze_default})
 
-# GTASA.FPV.asi: loader that hooks the game loop and hot-reloads the core.
+# Development: the loader reloads GTASA.FPV.core.dll when a new build is
+# deployed, loading it from a copy (GTASA.FPV.core.live.dll). Off in releases:
+# writing a DLL and loading it looks like a dropper, and Windows Defender
+# deleted the copy on players' machines (issue #1).
+option(GTASA_FPV_HOT_RELOAD "Hot-reload the core DLL (dev only)" OFF)
+
+# GTASA.FPV.asi: loader that hooks the game loop and loads the core.
 add_library(gtasa_fpv_loader SHARED
   src/loader.cpp
   src/log.cpp
@@ -31,6 +37,9 @@ add_library(gtasa_fpv_loader SHARED
   src/paths.cpp
 )
 set_target_properties(gtasa_fpv_loader PROPERTIES PREFIX "" OUTPUT_NAME "GTASA.FPV" SUFFIX ".asi")
+if(GTASA_FPV_HOT_RELOAD)
+  target_compile_definitions(gtasa_fpv_loader PRIVATE GTASA_FPV_HOT_RELOAD)
+endif()
 
 # GTASA.FPV.core.dll: the mod itself.
 add_library(gtasa_fpv_core SHARED

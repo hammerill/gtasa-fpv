@@ -459,3 +459,34 @@ streaming around the drone, Move CJ here (Y), kamikaze when libfpv is a kamikaze
     126 mm -> 1 mm. rayplain at 20 km/h: falls off in 1.5 s. Seen once: the parked Moonbeam jumped 1.3 m in
     one frame on its own (SA physics), and the drone fell; a rerun was still. The Infernus kicks the drone up
     1 cm when it jolts over a runway seam.
+- 2026-12-21: **issue #1, Windows Defender deletes `GTASA.FPV.core.live.dll`.** The loader copied the
+  core DLL to `GTASA.FPV.core.live.dll` and loaded the copy, so a new build could be deployed while the
+  game runs. An .asi that writes a DLL and loads it looks like a dropper. But build-1 already did that,
+  and the reporter says "only in latest versions, in version 1 it works", so the copy is likely only
+  where Defender caught it (it scans the file as it is loaded): its machine-learning verdict is probably
+  on the later core's contents (memory patching of the game's code, hooks), which the copy merely
+  carries. Done anyway, as it removes one dropper trait: hot reload is a development option now,
+  `GTASA_FPV_HOT_RELOAD` (CMake, default OFF). Release builds load `GTASA.FPV.core.dll` in place, once,
+  write no file, and delete a `.live.dll` an older version left. AGENTS.md: configure the dev build with
+  `-DGTASA_FPV_HOT_RELOAD=ON` (the local `build/` has it). Built both ways, not tried in game, and not
+  checked against Defender. If Defender still flags `GTASA.FPV.core.dll`: submit it to Microsoft as a
+  false positive (https://www.microsoft.com/wdsi/filesubmission), and/or sign the mod's binaries (the
+  mod isn't covered by libfpv's SignPath policy, docs/CODE_SIGNING.md: "Game mods that use libfpv are
+  made by their own authors").
+- 2026-12-23: **libfpv 1.10-1.12 integration spec.** Checked the mod against libfpv's INTEGRATION.md changes
+  since the HD OSD commit. Changed: **the ear** (libfpv 1.11.1, "The ear, by view"): libfpv's listener is now
+  set every frame, the game camera in the pilot view as before, and in the FPV and chase views CJ's head at
+  his spot (feet + 1.6 m, as the LOS camera), level, facing the way his body faces (his heading when he left to
+  stand in, `standin::home_heading`), not turned by the radio pose; a watching flight's pilot is the camera at
+  launch with its heading. The game's own sounds (ear.cpp's fake camera) moved from `frame.los_camera` (the
+  head turned to the drone) to that same ear, and are left on the real camera in the LOS view, where it is
+  the pilot's eyes already. **Respawn waits for the ground** (1.11, `FPV_DRONE_WAITING_FOR_GROUND`): while
+  the flag is on, `EnsureCollisionIsInMemory` at the drone every frame, `LoadScene` once, and a "waiting
+  for the ground" help line. Already fine: `host_build` is `build-<n>`/`dev` + commit and nothing has a
+  semantic version; the HD OSD font (id 3, linear); the digital link's warning line (every draw list, vertex
+  colours) and held frames (`fpv_video_d3d9.h`); ticking once per drawn frame from `CCamera::Process`; one
+  thread; `ReportCollision` for impacts (so no `fpv_audio_set_impact_sound`); no game platforms for
+  `FPV_MATERIAL_CARRIES`. **Not done: the drone in mirrors and with a shadow** ("in every other picture the
+  game draws"): the model is still hand-drawn D3D9 triangles after RenderScene, so SA's mirror pass
+  (CMirrors) and shadows never see it. Needs either a real model (a .dff through Modloader, a CObject posed
+  every frame) or the hand-drawn one in the mirror pass plus a CShadows blob. Not built, not tried in game.

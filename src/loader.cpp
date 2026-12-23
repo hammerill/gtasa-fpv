@@ -1,7 +1,11 @@
 // GTASA.FPV.asi: a thin loader around GTASA.FPV.core.dll. It owns the log and
-// the game-loop hook, and reloads the core when a new build is deployed (the
-// file's timestamp changes), so the game needn't restart. The core is loaded
-// from a copy so the build can overwrite the original. SA runs its game logic
+// the game-loop hook. Development builds (GTASA_FPV_HOT_RELOAD) reload the
+// core when a new build is deployed (the file's timestamp changes), so the
+// game needn't restart; they load it from a copy so the build can overwrite
+// the original. Release builds load the core in place, once: a DLL that writes
+// a copy of a DLL and loads it is what droppers do, and Windows Defender
+// deleted that copy (GTASA.FPV.core.live.dll) on players' machines
+// (gtasa-fpv issue #1). SA runs its game logic
 // and rendering on one thread, so the core is only ever entered from here
 // and from the hooks it installs itself (it removes them before unloading).
 #include <windows.h>
@@ -21,13 +25,16 @@ HMODULE g_core = nullptr;
 CoreFn g_core_tick = nullptr;
 CoreFn g_core_unload = nullptr;
 CoreFn g_core_menu_tick = nullptr;
+#if defined(GTASA_FPV_HOT_RELOAD)
 FILETIME g_core_time{};
+#endif
 uintptr_t g_game_process = 0;  // CGame::Process, or another mod's hook of it
 uintptr_t g_update_pads = 0;   // CPad::UpdatePads in the menus
 
 std::string core_path() { return paths::mod_dir() + "\\GTASA.FPV.core.dll"; }
 std::string live_copy_path() { return paths::mod_dir() + "\\GTASA.FPV.core.live.dll"; }
 
+#if defined(GTASA_FPV_HOT_RELOAD)
 bool core_changed() {
     WIN32_FILE_ATTRIBUTE_DATA data;
     if (!GetFileAttributesExA(core_path().c_str(), GetFileExInfoStandard, &data)) return false;
@@ -35,6 +42,7 @@ bool core_changed() {
     g_core_time = data.ftLastWriteTime;
     return true;
 }
+#endif
 
 void unload_core() {
     if (!g_core) return;
@@ -46,13 +54,20 @@ void unload_core() {
 
 void load_core() {
     unload_core();
+#if defined(GTASA_FPV_HOT_RELOAD)
     if (!CopyFileA(core_path().c_str(), live_copy_path().c_str(), FALSE)) {
         fpvlog::write("loader: cannot copy the core (error %lu)", GetLastError());
         return;
     }
-    g_core = LoadLibraryA(live_copy_path().c_str());
+    const std::string path = live_copy_path();
+#else
+    // the copy an older version left behind
+    DeleteFileA(live_copy_path().c_str());
+    const std::string path = core_path();
+#endif
+    g_core = LoadLibraryA(path.c_str());
     if (!g_core) {
-        fpvlog::write("loader: cannot load %s (error %lu)", live_copy_path().c_str(), GetLastError());
+        fpvlog::write("loader: cannot load %s (error %lu)", path.c_str(), GetLastError());
         return;
     }
     auto get = [](const char *name) { return reinterpret_cast<void *>(GetProcAddress(g_core, name)); };
@@ -63,8 +78,16 @@ void load_core() {
 }
 
 void poll_core() {
+#if defined(GTASA_FPV_HOT_RELOAD)
     static int poll = 0;
     if (poll++ % 30 == 0 && core_changed()) load_core();
+#else
+    static bool loaded = false;
+    if (!loaded) {
+        loaded = true;
+        load_core();
+    }
+#endif
 }
 
 // Replaces Idle's call to CGame::Process: the world has just been updated

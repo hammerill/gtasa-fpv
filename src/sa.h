@@ -151,6 +151,11 @@ constexpr uint16_t kPadDisabledByFpv = 0x4000;
 // press, so clearing it after the pads update hides Esc from the game.
 inline int16_t &new_key_esc() { return *reinterpret_cast<int16_t *>(0xB733A8); }
 
+// CPad::NewMouseControllerState (CMouseControllerState at 0xB73418: bool lmb, rmb, mmb,
+// wheelUp, wheelDown, ...): the wheel notches DirectInput gave this frame.
+inline bool &new_mouse_wheel_up() { return *reinterpret_cast<bool *>(0xB73418 + 3); }
+inline bool &new_mouse_wheel_down() { return *reinterpret_cast<bool *>(0xB73418 + 4); }
+
 // eWeaponType / ePedPieceTypes / eExplosionType values we use.
 constexpr int kWeaponRammedByCar = 49;
 constexpr int kPedPieceTorso = 3;

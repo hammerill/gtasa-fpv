@@ -356,6 +356,12 @@ void home(float out[3]) {
     out[0] = p.x, out[1] = p.y, out[2] = p.z;
 }
 
+float home_heading() {
+    if (g_mode != Mode::Off) return g_home_heading;
+    sa::CPed *cj = sa::FindPlayerPed();
+    return cj && cj->matrix ? std::atan2(-cj->matrix->forward.x, cj->matrix->forward.y) : 0.0f;
+}
+
 void update(const float drone_pos[3]) {
     g_drone = {drone_pos[0], drone_pos[1], drone_pos[2]};
     fpv_pilot_config pc = fpvapi::pilot_config();

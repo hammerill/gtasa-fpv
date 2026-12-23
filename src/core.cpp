@@ -106,6 +106,13 @@ void __cdecl update_pads_hook() {
     if (!esc) swallow_esc = false;
     else if (fpvapi::loaded() && fpvapi::fpv.fpv_overlay_is_open()) swallow_esc = true;
     if (swallow_esc) esc = 0;
+    // The game reads the mouse through DirectInput, so no wheel message reaches the
+    // overlay: hand it the game's wheel instead, and keep it from the game meanwhile.
+    if (fpvapi::loaded() && fpvapi::fpv.fpv_overlay_is_open()) {
+        bool &up = sa::new_mouse_wheel_up(), &down = sa::new_mouse_wheel_down();
+        if (up != down) fpvapi::fpv.fpv_overlay_mouse_wheel(0.0f, up ? 1.0f : -1.0f);
+        up = down = false;
+    }
 }
 
 // D3D9DeviceReleaseVideoMemory: RenderWare is about to Reset the device (alt-tab,

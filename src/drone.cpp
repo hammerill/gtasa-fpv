@@ -30,6 +30,7 @@ constexpr float kWidestAspect = 2.4f;  // frustum probes cover up to 21:9
 constexpr float kCutsceneDistance = 14.0f;  // camera back from the blast, horizontally
 constexpr float kCutsceneHeight = 5.0f;     // and up
 constexpr float kPedFeet = 1.0f;            // a ped's position is this far above his feet
+constexpr float kPedEyes = 1.6f;            // and his eyes this far (libfpv's LOS camera's height)
 
 using fpvapi::fpv;
 
@@ -52,6 +53,7 @@ const char *scene_name(Scene s) { return s == Scene::Replay ? "replay" : s == Sc
 fpv_drone *g_drone = nullptr;
 Scene g_launch_scene = Scene::Live;
 float g_pilot_pos[3];       // a watching flight's pilot and home: the camera at launch
+float g_pilot_heading = 0;  // a watching flight's pilot's facing: the camera's at launch (radians)
 float g_fov_before = 70.0f;  // CDraw's FOV at launch, given back after a watching flight
 View g_view = View::Fpv;  // the flight view, also the one F7 goes back to from the pilot view
 // F: back to CJ (the game's camera and controls), the drone left in the world,
@@ -295,10 +297,38 @@ fpv_view libfpv_view() {
     return g_view == View::Chase ? FPV_VIEW_CHASE : g_view == View::Los ? FPV_VIEW_LOS : FPV_VIEW_FPV;
 }
 
-// The game camera as libfpv's listener in the pilot view, so the drone pans to
-// where it is on screen. Rotation: host right/forward/up (the camera's) as a quaternion.
+// The pilot's ear in the FPV and chase views (libfpv docs/INTEGRATION.md#audio):
+// CJ's head at his spot, level, facing the way his body faces. Not the game
+// camera (behind the drone, or the chase camera), and not turned by the
+// radio pose: the facing the player gave him. A watching flight's pilot is
+// the camera at launch, facing the way it did.
+void pilot_ear(float pos[3], float forward[3], float rotation[4]) {
+    float heading;
+    if (watching()) {
+        for (int i = 0; i < 3; ++i) pos[i] = g_pilot_pos[i];
+        heading = g_pilot_heading;
+    } else {
+        standin::home(pos);
+        pos[2] += kPedEyes - kPedFeet;
+        heading = standin::home_heading();
+    }
+    // CPed's heading: forward is (-sin, cos, 0); as a rotation about up
+    forward[0] = -std::sin(heading), forward[1] = std::cos(heading), forward[2] = 0;
+    rotation[0] = 0, rotation[1] = 0, rotation[2] = std::sin(heading / 2), rotation[3] = std::cos(heading / 2);
+}
+
+// libfpv's ear, every frame, by view: the game camera in the pilot view, so
+// the drone pans to where it is on screen; the pilot's head (pilot_ear) in
+// the others (libfpv ignores it in LOS, where it hears from its LOS camera).
+// Rotation: host right/forward/up (the camera's) as a quaternion.
 void update_listener() {
-    if (!fpv.fpv_audio_set_listener) return;
+    if (!fpv.fpv_audio_set_listener || !g_drone) return;
+    if (!g_pilot_view) {
+        float pos[3], forward[3], q[4];
+        pilot_ear(pos, forward, q);
+        fpv.fpv_audio_set_listener(pos, q);
+        return;
+    }
     const sa::CMatrix &m = sa::camera_matrix();
     // the game's camera "right" is screen left (see camera())
     float r[3] = {-m.right.x, -m.right.y, -m.right.z}, f[3] = {m.forward.x, m.forward.y, m.forward.z},
@@ -324,15 +354,20 @@ void update_listener() {
 }
 
 // Heard from the pilot (FPV_DRONE_HEARD_FROM_PILOT): the game's own sounds
-// too, from the pilot's head facing the drone. Not in the pilot view, whose
-// game camera is already on CJ.
+// too, from the same ear as the drone's, so both are on the same sides: CJ's
+// head facing his body's way in the FPV and chase views (pilot_ear). In the
+// LOS view the game camera is the pilot's eyes already, and in the pilot view
+// it is on CJ: the real camera there.
 void update_ear() {
-    if (!g_drone || !g_have_frame || !(g_frame.flags & FPV_DRONE_HEARD_FROM_PILOT) || g_pilot_view) {
+    if (!g_drone || !g_have_frame || !(g_frame.flags & FPV_DRONE_HEARD_FROM_PILOT) || g_pilot_view ||
+        libfpv_view() == FPV_VIEW_LOS) {
         ear::clear();
         return;
     }
-    const fpv_camera &c = g_frame.los_camera;
-    ear::set(c.position, c.forward, c.up);
+    float pos[3], forward[3], q[4];
+    const float up[3] = {0, 0, 1};
+    pilot_ear(pos, forward, q);
+    ear::set(pos, forward, up);
 }
 
 // The pilot's pose while the drone is flown from its views and the radio is in
@@ -409,6 +444,7 @@ void start() {
     }
     g_launch_scene = scene;
     g_pilot_pos[0] = p.x, g_pilot_pos[1] = p.y, g_pilot_pos[2] = p.z;
+    g_pilot_heading = h;
     g_fov_before = sa::draw_fov();
     g_clock_game = sa::timer_ms();
     g_clock_real = GetTickCount();
@@ -454,7 +490,7 @@ void stop(bool go_home = true) {
     hold_cj(false);
     damage::reset();
     ear::clear();
-    if (g_pilot_view && fpv.fpv_audio_set_listener) fpv.fpv_audio_set_listener(nullptr, nullptr);
+    if (fpv.fpv_audio_set_listener) fpv.fpv_audio_set_listener(nullptr, nullptr);
     g_pilot_view = false;
     if (g_drone) {
         fpvapi::set_raycast(false);
@@ -575,6 +611,28 @@ void respawn_drone() {
     clear_ending();
 }
 
+// The overlay's Respawn holds the drone at its spawn point until a ray finds
+// the ground there (FPV_DRONE_WAITING_FOR_GROUND, libfpv docs/INTEGRATION.md
+// "Spawning"): after a far flight the col files there may be streamed out
+// (CColStore keeps them around FindPlayerCoors, which follows the stand-in or
+// CJ, not the spawn point). Load them, and the scene once, while it waits.
+void update_ground_wait(const fpv_frame &frame) {
+    static bool waiting = false;
+    bool now = (frame.flags & FPV_DRONE_WAITING_FOR_GROUND) != 0;
+    if (now) {
+        sa::CVector at{frame.position[0], frame.position[1], frame.position[2]};
+        if (!waiting) {
+            fpvlog::write("respawn: waiting for the ground at %.2f %.2f %.2f", at.x, at.y, at.z);
+            print("FPV: waiting for the ground");
+            sa::LoadScene(at);
+        }
+        sa::EnsureCollisionIsInMemory(at);
+    } else if (waiting) {
+        fpvlog::write("respawn: ground found");
+    }
+    waiting = now;
+}
+
 // One libfpv step; called from inside CCamera::Process so the camera it
 // produces is the one this frame renders.
 void step() {
@@ -597,13 +655,21 @@ void step() {
     // Until libfpv's sim thread has stepped the new drone, the frame shows a
     // stale snapshot (the world origin, or the last drone) and interpolates
     // from it: the camera would jump there. libfpv's clock is not reset per
-    // drone, so wait until it moved 50 ms past its first reading.
-    if (g_first_sim_time < 0) g_first_sim_time = frame.sim_time;
-    if (frame.sim_time < g_first_sim_time + 0.05) return;
+    // drone, so wait until it moved 50 ms past its first reading. Not for a
+    // replay (FPV_DRONE_REPLAY): its frames carry the recording's sim time,
+    // from before this flight. A replay frame is a picture of a recorded
+    // flight (libfpv docs/INTEGRATION.md#replays): drawn, but no game logic
+    // (stand-in, damage, knocks) runs on it.
+    bool replay = (frame.flags & FPV_DRONE_REPLAY) != 0;
+    if (!replay) {
+        if (g_first_sim_time < 0) g_first_sim_time = frame.sim_time;
+        if (frame.sim_time < g_first_sim_time + 0.05) return;
+    }
     g_frame = frame;
     g_have_frame = true;
+    if (!replay) update_ground_wait(frame);
     if (!watching()) {
-        if (!g_pilot_view) standin::update(frame.position);
+        if (!g_pilot_view && !replay) standin::update(frame.position);
         update_pose(frame);
     }
     update_home();
@@ -633,7 +699,7 @@ void step() {
                       im.position[0], im.position[1], im.position[2], im.normal[0], im.normal[1], im.normal[2], im.speed,
                       im.impulse, int(im.motor_index), im.object_id);
     }
-    if (!world_on_hold()) {  // frozen or replayed peds, cars and fires can't react
+    if (!world_on_hold() && !replay) {  // frozen or replayed peds, cars and fires can't react
         effects::on_frame(frame);
         damage::update(g_drone, frame, dt);
     }
@@ -935,7 +1001,7 @@ void tick() {
     // pilot view CJ is the player's, but not while he types in the overlay.
     if (g_pilot_key_down && !(GetAsyncKeyState('F') & 0x8000)) g_pilot_key_down = false;
     hold_cj(!g_pilot_view || g_pilot_key_down || fpv.fpv_overlay_wants_input());
-    if (g_pilot_view) update_listener();
+    update_listener();
     update_ear();
     static fpv_view reported_view = FPV_VIEW_FPV;
     if (libfpv_view() != reported_view) {
